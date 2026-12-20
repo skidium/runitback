@@ -155,6 +155,16 @@ pub fn prepare_overlay_window(hwnd: isize) {
     no_animation(hwnd);
 }
 
+/// Cloaks or uncloaks a window: cloaked, it's never drawn on screen, though
+/// Windows and GPUI still treat it as shown (GPUI keeps drawing it).
+pub fn set_cloak(hwnd: isize, on: bool) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+    let v = windows::core::BOOL(on as i32);
+    if hwnd != 0 && let Err(e) = unsafe { DwmSetWindowAttribute(HWND(hwnd as _), DWMWA_CLOAK, &v as *const _ as _, std::mem::size_of_val(&v) as u32) } {
+        tracing::warn!("window cloak not set: {e}");
+    }
+}
+
 /// No open/close animation. A window hidden while it's still animating
 /// open can leave its outline drawn on screen (an empty box with a border
 /// and shadow, no window behind it) until something redraws over it.

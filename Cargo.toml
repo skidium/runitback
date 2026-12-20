@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/core", "crates/capture", "crates/overlay", "crates/ui", "crates/hook"]
 
 [workspace.package]
-version = "0.1.9"
+version = "0.1.10"
 edition = "2024"
 # A port of gpu-screen-recorder-gtk (GPL-3.0-only), so the port keeps its licence.
 license = "GPL-3.0-only"

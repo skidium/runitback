@@ -164,6 +164,9 @@ pub struct Overlay {
     focus: FocusHandle,
     hwnd: isize,
     pub visible: bool,
+    /// Shown but still cloaked: uncloaked once GPUI has drawn a frame of
+    /// this size (physical pixels), or when the deadline passes.
+    reveal: Option<((i32, i32), std::time::Instant)>,
     /// The window to give focus back to on hide (the game), if we took it.
     focus_back: isize,
     /// The menu drawn inside an exclusive-fullscreen game (see `ingame`).
@@ -178,6 +181,10 @@ impl Overlay {
     pub fn new(cfg: Arc<RwLock<Config>>, status: Arc<Mutex<Status>>, ctl: Controller, hotkeys: Arc<Hotkeys>, show: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let hwnd = crate::window_handle(window);
         crate::prepare_overlay_window(hwnd);
+        // Closed, the menu is cloaked: GPUI draws it at Windows' default size
+        // first, and that frame showed as an empty outlined box until it
+        // redrew over the whole monitor.
+        crate::set_cloak(hwnd, true);
         crate::set_capture_hidden(hwnd, cfg.read().main.hide_ui_from_capture);
         let tray = if cfg.read().main.show_tray_icon {
             Tray::new().map_err(|e| tracing::warn!("no tray icon: {e:#}")).ok()
@@ -214,6 +221,7 @@ impl Overlay {
             focus: cx.focus_handle(),
             hwnd,
             visible: false,
+            reveal: None,
             focus_back: 0,
             ingame: None,
             tray,
@@ -260,6 +268,7 @@ impl Overlay {
             self.focus_back = 0;
         }
         if let Some(m) = self.monitors.iter().find(|m| m.handle == mon).or(self.monitors.first()) {
+            self.reveal = Some(((m.width, m.height), std::time::Instant::now() + Duration::from_secs(1)));
             crate::cover_monitor(self.hwnd, m.left, m.top, m.width, m.height, take_focus);
         }
         self.refresh_audio(cx);
@@ -272,12 +281,40 @@ impl Overlay {
         cx.notify();
     }
 
+    /// Uncloaks the menu once it's drawn at the size it was shown at (or a
+    /// second after it was shown, whatever it has drawn by then).
+    fn try_reveal(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some((size, deadline)) = self.reveal else { return };
+        let (s, f) = (window.viewport_size(), window.scale_factor());
+        let drawn = ((s.width.as_f32() * f).round() as i32, (s.height.as_f32() * f).round() as i32);
+        let late = std::time::Instant::now() >= deadline;
+        if drawn != size && !late {
+            return;
+        }
+        if drawn != size {
+            tracing::warn!("menu drawn at {drawn:?}, not {size:?}; showing it anyway");
+        }
+        self.reveal = None;
+        // After the frame being drawn now is on screen; not if closed since.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(20)).await;
+            let _ = this.update(cx, |this, _| {
+                if this.visible && this.reveal.is_none() {
+                    crate::set_cloak(this.hwnd, false);
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         if self.ingame.is_some() {
             return self.close_ingame(cx);
         }
         self.leave_settings();
         self.editing_hotkey = None;
+        self.reveal = None;
+        crate::set_cloak(self.hwnd, true);
         crate::show_window(self.hwnd, false);
         crate::give_focus_back(std::mem::take(&mut self.focus_back));
         self.visible = false;
@@ -400,6 +437,7 @@ impl Overlay {
             }
         }
         self.st = self.status.lock().clone();
+        self.try_reveal(window, cx);
         let visible = self.visible;
         // The in-game menu is drawn inside the game: the window stays hidden.
         crate::hide_strays(self.hwnd, visible && self.ingame.is_none());
@@ -647,6 +685,7 @@ use gpui_kit::base::{h_flex, v_flex};
 
 impl Render for Overlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.try_reveal(window, cx);
         let ui = self.ui(window);
         let page = match self.page.clone() {
             Page::Front => self.front_page(ui, window, cx).into_any_element(),
