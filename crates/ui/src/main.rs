@@ -74,7 +74,9 @@ pub fn hotkeys_taken() -> Vec<runitback_core::hotkey::Hotkey> {
 fn init_logging() {
     let dir = paths::data_dir();
     let _ = std::fs::create_dir_all(&dir);
-    let file = std::fs::File::create(dir.join("runitback.log")).ok().map(std::sync::Mutex::new);
+    // The run before (one that crashed, or the one before a restart) stays readable.
+    let _ = std::fs::rename(dir.join("runitback.log"), dir.join("runitback.old.log"));
+    let file =std::fs::File::create(dir.join("runitback.log")).ok().map(std::sync::Mutex::new);
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,wgpu=warn,naga=warn".into());
     let builder = tracing_subscriber::fmt().with_env_filter(filter).with_ansi(false);
     match file {
@@ -149,6 +151,18 @@ pub fn prepare_overlay_window(hwnd: isize) {
         SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_NOACTIVATE.0 as isize);
         let prev = SetWindowLongPtrW(h, GWLP_WNDPROC, overlay_wndproc as *const () as isize);
         GPUI_WNDPROC.store(prev, std::sync::atomic::Ordering::Relaxed);
+    }
+    no_animation(hwnd);
+}
+
+/// No open/close animation. A window hidden while it's still animating
+/// open can leave its outline drawn on screen (an empty box with a border
+/// and shadow, no window behind it) until something redraws over it.
+fn no_animation(hwnd: isize) {
+    use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
+    let off = windows::core::BOOL(1);
+    if let Err(e) = unsafe { DwmSetWindowAttribute(HWND(hwnd as _), DWMWA_TRANSITIONS_FORCEDISABLED, &off as *const _ as _, std::mem::size_of_val(&off) as u32) } {
+        tracing::warn!("window animations not turned off: {e}");
     }
 }
 
@@ -261,8 +275,11 @@ pub fn hide_strays(overlay: isize, overlay_open: bool) {
         }
         let mut pid = 0u32;
         unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
-        if pid == me && unsafe { IsWindowVisible(h) }.as_bool() {
-            strays.push((h.0 as isize, "tray helper"));
+        if pid == me {
+            no_animation(h.0 as isize);
+            if unsafe { IsWindowVisible(h) }.as_bool() {
+                strays.push((h.0 as isize, "tray helper"));
+            }
         }
         after = Some(h);
     }
