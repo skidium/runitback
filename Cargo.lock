@@ -6473,7 +6473,7 @@ dependencies = [
 
 [[package]]
 name = "runitback"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "embed-resource",
@@ -6495,7 +6495,7 @@ dependencies = [
 
 [[package]]
 name = "runitback-capture"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -6510,7 +6510,7 @@ dependencies = [
 
 [[package]]
 name = "runitback-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "chrono",
@@ -6522,7 +6522,7 @@ dependencies = [
 
 [[package]]
 name = "runitback-hook"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "retour",
  "windows 0.62.2",
@@ -6530,7 +6530,7 @@ dependencies = [
 
 [[package]]
 name = "runitback-overlay"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "crossbeam-channel",
  "png",
