@@ -16,6 +16,7 @@
 ![Encoders](https://img.shields.io/badge/encoders-NVENC%20·%20AMF%20·%20Quick%20Sync-3fb950?style=flat-square&labelColor=121110)
 ![No Electron](https://img.shields.io/badge/electron-none-c94fd8?style=flat-square&labelColor=121110)
 ![License](https://img.shields.io/badge/license-GPL--3.0-8a63d2?style=flat-square&labelColor=121110)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/runitback/)
 
 [![Download](https://img.shields.io/badge/download-RunItBack--Setup.exe-ff5a36?style=for-the-badge&labelColor=161412)](https://github.com/skidium/runitback/releases/latest)
 
