@@ -26,12 +26,18 @@ pub struct TsRing {
     pmt: Option<[u8; TS]>,
     /// Bytes carried over between reads that didn't fill a whole packet.
     partial: Vec<u8>,
+    /// Video frames fed so far (one PES each), for the capture rate.
+    frames: u64,
 }
 
 impl TsRing {
     /// Keeps at least `seconds` of video (plus a keyframe interval of slack).
     pub fn new(seconds: u32) -> Self {
-        Self { keep: Duration::from_secs(seconds as u64 + 3), chunks: VecDeque::new(), cur: None, pat: None, pmt: None, partial: Vec::new() }
+        Self { keep: Duration::from_secs(seconds as u64 + 3), chunks: VecDeque::new(), cur: None, pat: None, pmt: None, partial: Vec::new(), frames: 0 }
+    }
+
+    pub fn frames(&self) -> u64 {
+        self.frames
     }
 
     /// Feeds bytes as they arrive from ffmpeg's stdout.
@@ -78,6 +84,7 @@ impl TsRing {
                 let start = p[1] & 0x40 != 0;
                 let has_adaptation = p[3] & 0x20 != 0;
                 let random_access = has_adaptation && p[4] > 0 && p[5] & 0x40 != 0;
+                self.frames += (pid == VIDEO_PID && start) as u64;
                 if pid == VIDEO_PID && start && random_access {
                     if let Some(c) = self.cur.take() {
                         self.chunks.push_back(c);
@@ -156,6 +163,7 @@ mod tests {
         }
         // keep = 4 + 3 s: at 10 s the chunks from 0 and 2 are gone.
         assert_eq!(r.seconds(at(10)), 6);
+        assert_eq!(r.frames(), 6, "video PES starts count; continuations and audio don't");
         let snap = r.snapshot(3, at(10)).unwrap();
         // PAT + PMT + the chunk from 6 s (≤ 7 s) onwards: 3 chunks × 2 packets.
         assert_eq!(snap.len(), (2 + 6) * TS);

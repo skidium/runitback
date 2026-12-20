@@ -127,6 +127,10 @@ struct Ctl {
     /// screen in true exclusive fullscreen): Windows Graphics Capture until then.
     no_duplication_until: Option<Instant>,
     last_auto_check: Instant,
+    /// When to restart the capture of the replay turned on at startup.
+    refresh_at: Option<Instant>,
+    /// The replay's frame count at the start of the current rate check.
+    rate_mark: Option<(Instant, u64)>,
 }
 
 fn run(rx: Receiver<Request>, cfg: Arc<RwLock<Config>>, status: Arc<Mutex<Status>>, notify: Notify) {
@@ -140,10 +144,11 @@ fn run(rx: Receiver<Request>, cfg: Arc<RwLock<Config>>, status: Arc<Mutex<Status
     };
     let enc = ffmpeg.as_deref().map(ffmpeg::probe).unwrap_or_default();
     status.lock().encoders = Some(enc.clone());
-    let mut c = Ctl { ffmpeg, enc, cfg, status, notify, replay: None, recording: None, stream: None, suspended: None, no_duplication_until: None, last_auto_check: Instant::now() };
+    let mut c = Ctl { ffmpeg, enc, cfg, status, notify, replay: None, recording: None, stream: None, suspended: None, no_duplication_until: None, last_auto_check: Instant::now(), refresh_at: None, rate_mark: None };
     // "Turn on replay when this program starts".
     if c.cfg.read().replay.turn_on_replay_automatically_mode == "turn_on_at_system_startup" && c.power_allows() {
         let r = c.start_replay(false, None);
+        c.refresh_at = r.is_ok().then(|| Instant::now() + Duration::from_secs(120));
         c.report(r);
     }
     loop {
@@ -161,6 +166,8 @@ fn run(rx: Receiver<Request>, cfg: Arc<RwLock<Config>>, status: Arc<Mutex<Status
             }
         }
         c.check_crashed();
+        c.refresh_startup_replay();
+        c.log_low_rate();
         c.autostart();
         c.publish();
     }
@@ -943,6 +950,55 @@ impl Ctl {
             }
         }
         true
+    }
+
+    /// Replay turned on as Windows signs in has captured at 3–4 fps for
+    /// hours, fixed by turning it off and on. Do that once, two minutes in,
+    /// keeping the buffer.
+    fn refresh_startup_replay(&mut self) {
+        if self.refresh_at.is_none_or(|t| Instant::now() < t) {
+            return;
+        }
+        self.refresh_at = None;
+        // Not one the user has restarted since, nor one on disk (shortcut:
+        // a disk buffer would restart empty; refresh it too if it shows the same).
+        if !self.replay.as_ref().is_some_and(|r| !r.manual && matches!(r.buffer, Buffer::Ram(_))) {
+            return;
+        }
+        let Replay { live, buffer, plan, started, seconds, manual, game } = self.replay.take().unwrap();
+        let Buffer::Ram(ring) = &buffer else { unreachable!() };
+        tracing::info!("restarting the replay capture started with the program");
+        live.stop();
+        ring.lock().resync();
+        let container = container(&plan.opts, &self.cfg.read().replay.container);
+        match self.launch_into_ring(&plan, container, ring.clone(), started.elapsed().as_secs_f64()) {
+            Ok(live) => self.replay = Some(Replay { live, buffer, plan, started, seconds, manual, game }),
+            Err(e) => {
+                self.status.lock().replay = None;
+                (self.notify)(Notice::Error(format!("Replay stopped because of an error. Verify if settings are correct ({e})")), plan.monitor);
+            }
+        }
+    }
+
+    /// Logs a replay capturing under 10 fps for 5 minutes, so a slow
+    /// capture shows in the log with when it started.
+    fn log_low_rate(&mut self) {
+        let Some(Replay { buffer: Buffer::Ram(ring), plan, .. }) = &self.replay else {
+            self.rate_mark = None;
+            return;
+        };
+        let frames = ring.lock().frames();
+        match self.rate_mark {
+            Some((at, n)) if at.elapsed() >= Duration::from_secs(300) => {
+                let fps = frames.saturating_sub(n) as f64 / at.elapsed().as_secs_f64();
+                if fps < 10.0 {
+                    tracing::warn!("replay captured {fps:.1} fps over the last 5 minutes (set to {})", plan.opts.fps);
+                }
+                self.rate_mark = Some((Instant::now(), frames));
+            }
+            Some(_) => {}
+            None => self.rate_mark = Some((Instant::now(), frames)),
+        }
     }
 
     /// ffmpeg writing MPEG-TS into the in-memory replay buffer.
